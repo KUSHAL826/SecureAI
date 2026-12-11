@@ -18,6 +18,8 @@ from scanner.base import Finding, SafeHttpClient, ScanConfig, ScanContext
 from scanner.config_scanner import run_config_scan
 from scanner.cookie_scanner import run_cookie_scan
 from scanner.cors_scanner import run_cors_scan
+from scanner.csrf_scanner import run_csrf_scan
+from scanner.curl_scanner import run_curl_scan
 from scanner.disclosure_scanner import run_disclosure_scan
 from scanner.dns_scanner import run_dns_scan
 from scanner.file_exposure_scanner import run_file_exposure_scan
@@ -25,6 +27,7 @@ from scanner.header_scanner import run_header_scan
 from scanner.https_scanner import run_https_scan
 from scanner.methods_scanner import run_methods_scan
 from scanner.ssl_scanner import run_ssl_scan
+from scanner.ssrf_surface_scanner import run_ssrf_surface_scan
 
 
 @dataclass
@@ -51,14 +54,17 @@ class ScanResult:
 SCANNER_PIPELINE: list[tuple[str, Callable[[ScanContext], list[Finding]]]] = [
     ("HTTPS & Mixed Content", run_https_scan),
     ("SSL/TLS Certificate & Protocol", run_ssl_scan),
-    ("HTTP Security Headers", run_header_scan),
+    ("Curl Raw Wire & Protocol Check", run_curl_scan),
+    ("HTTP Security Headers & CSP", run_header_scan),
     ("Cookie Security", run_cookie_scan),
     ("CORS Configuration", run_cors_scan),
-    ("DNS, SPF, DMARC & DNSSEC", run_dns_scan),
+    ("CSRF Protection & Forms", run_csrf_scan),
+    ("DNS, SPF, DMARC, CAA & DNSSEC", run_dns_scan),
     ("Information Disclosure", run_disclosure_scan),
     ("Sensitive File Exposure", run_file_exposure_scan),
     ("HTTP Methods", run_methods_scan),
     ("API Security Indicators", run_api_scan),
+    ("SSRF Surface, SRI & Link Hygiene", run_ssrf_surface_scan),
     ("Authentication & Session", run_auth_scan),
     ("Access Control Assessment", run_access_control_scan),
     ("Web Configuration", run_config_scan),

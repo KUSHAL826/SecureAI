@@ -37,18 +37,34 @@ def _eval_csp(headers: dict[str, str]) -> Finding:
 
     lower = csp.lower()
     weaknesses: list[str] = []
+    advisories: list[str] = []
     if "'unsafe-inline'" in lower:
         weaknesses.append("allows 'unsafe-inline'")
     if "'unsafe-eval'" in lower:
         weaknesses.append("allows 'unsafe-eval'")
     if re.search(r"(?:^|\s|\;)(?:default-src|script-src)[^;]*\s\*(\s|;|$)", lower):
         weaknesses.append("uses wildcard '*' in script-src or default-src")
+    if re.search(r"(?:^|\s|\;)script-src[^;]*(?:data:|blob:)", lower):
+        weaknesses.append("permits 'data:' or 'blob:' in script-src")
     if "http:" in lower:
         weaknesses.append("permits unencrypted 'http:' sources")
     if "default-src" not in lower and "script-src" not in lower:
         weaknesses.append("omits both default-src and script-src")
 
+    # Deep CSP directives checked by senior AppSec engineers
+    if "object-src" not in lower and "default-src 'none'" not in lower:
+        advisories.append("missing object-src 'none'")
+    if "base-uri" not in lower:
+        advisories.append("missing base-uri")
+    if "frame-ancestors" not in lower:
+        advisories.append("missing frame-ancestors")
+    if "form-action" not in lower:
+        advisories.append("missing form-action")
+
     if weaknesses:
+        detail = ", ".join(weaknesses)
+        if advisories:
+            detail += f"; hardening gaps: {', '.join(advisories)}"
         return Finding(
             id="hdr_csp",
             name="Content-Security-Policy (CSP)",
@@ -58,15 +74,36 @@ def _eval_csp(headers: dict[str, str]) -> Finding:
             confidence=Confidence.HIGH,
             affected_component="HTTP Response Header: Content-Security-Policy",
             evidence=f"Content-Security-Policy: {sanitize_evidence(csp, 350)}",
-            expected_behavior="CSP without 'unsafe-inline', 'unsafe-eval', wildcards, or insecure http: sources.",
-            observed_behavior="CSP is present but weakened because it " + ", ".join(weaknesses) + ".",
+            expected_behavior="Strict CSP without 'unsafe-inline', 'unsafe-eval', wildcards, or data:/http: script sources, and defining object-src 'none', base-uri, frame-ancestors, and form-action.",
+            observed_behavior="CSP is present but weakened because it " + detail + ".",
             explanation_id="hdr_csp",
             short_summary=f"Content-Security-Policy is present but weakened ({', '.join(weaknesses)}).",
-            recommended_remediation="Replace 'unsafe-inline' with cryptographic nonces or hashes and avoid wildcards in script-src.",
+            recommended_remediation="Replace 'unsafe-inline' with nonces/hashes, remove wildcards/data: in script-src, and enforce object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'.",
             verification_instructions="Verify updated Content-Security-Policy header via curl -I and browser DevTools.",
             layer="Browser",
             scanner_module=mod,
             remediation_priority="Medium Priority",
+        )
+
+    if advisories:
+        return Finding(
+            id="hdr_csp",
+            name="Content-Security-Policy (CSP) Hardening Directives",
+            category=Category.SECURITY_HEADERS,
+            status=FindingStatus.WARNING,
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            affected_component="HTTP Response Header: Content-Security-Policy",
+            evidence=f"Content-Security-Policy: {sanitize_evidence(csp, 350)} | Missing directives: {', '.join(advisories)}",
+            expected_behavior="Complete CSP including object-src 'none', base-uri 'self', frame-ancestors, and form-action.",
+            observed_behavior=f"Base CSP avoids unsafe-inline/eval, but lacks: {', '.join(advisories)}.",
+            explanation_id="hdr_csp",
+            short_summary=f"CSP is active, but missing hardening directives ({', '.join(advisories)}).",
+            recommended_remediation="Add object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' to close base-tag, plugin, and form-hijack vectors.",
+            verification_instructions="Inspect Content-Security-Policy via curl -sI <url>.",
+            layer="Browser",
+            scanner_module=mod,
+            remediation_priority="Recommended Improvements",
         )
 
     return Finding(
@@ -497,5 +534,29 @@ def run_header_scan(context: ScanContext) -> list[Finding]:
                 remediation_priority=None if val else "Recommended Improvements",
             )
         )
+
+    # X-Permitted-Cross-Domain-Policies
+    xpcdp = headers.get("x-permitted-cross-domain-policies", "").strip().lower()
+    findings.append(
+        Finding(
+            id="hdr_xpcdp",
+            name="X-Permitted-Cross-Domain-Policies",
+            category=Category.SECURITY_HEADERS,
+            status=FindingStatus.PASS if xpcdp in {"none", "master-only"} else FindingStatus.WARNING,
+            severity=Severity.INFO,
+            confidence=Confidence.HIGH,
+            affected_component="HTTP Response Header: X-Permitted-Cross-Domain-Policies",
+            evidence=f"X-Permitted-Cross-Domain-Policies: {sanitize_evidence(xpcdp) or 'missing'}",
+            expected_behavior="X-Permitted-Cross-Domain-Policies: none",
+            observed_behavior=f"Value is '{sanitize_evidence(xpcdp)}'." if xpcdp else "Header is absent (low informational hardening item).",
+            explanation_id="hdr_xpcdp",
+            short_summary="X-Permitted-Cross-Domain-Policies is " + ("restrictively configured." if xpcdp in {"none", "master-only"} else "not explicitly set to 'none'."),
+            recommended_remediation="Set X-Permitted-Cross-Domain-Policies: none to restrict legacy PDF/Flash cross-domain policy loading.",
+            verification_instructions="Run: curl -sI <url> | grep -i x-permitted-cross-domain-policies",
+            layer="Browser",
+            scanner_module=mod,
+            remediation_priority=None if xpcdp in {"none", "master-only"} else "Recommended Improvements",
+        )
+    )
 
     return findings

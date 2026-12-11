@@ -93,6 +93,49 @@ def run_file_exposure_scan(context: ScanContext) -> list[Finding]:
     except Exception:
         pass
 
+    # Check /robots.txt passively for sensitive Disallow hints (never auto-crawls disallowed paths)
+    try:
+        robots = context.http_client.request(
+            "GET",
+            urljoin(base_origin, "/robots.txt"),
+            follow_redirects=False,
+            max_bytes=8192,
+        )
+        if robots.status_code == 200 and "disallow:" in robots.body_text.lower():
+            disallows = [
+                line.split(":", 1)[1].strip()
+                for line in robots.body_text.splitlines()
+                if line.lower().strip().startswith("disallow:") and line.split(":", 1)[1].strip()
+            ]
+            sensitive_hints = [
+                d for d in disallows
+                if any(k in d.lower() for k in ("admin", "backup", "config", "secret", "private", "internal", "debug", "staging", "db", "env"))
+            ]
+            if sensitive_hints:
+                findings.append(
+                    Finding(
+                        id="file_robots_txt",
+                        name="robots.txt Sensitive Path Hints",
+                        category=Category.INFO_DISCLOSURE,
+                        status=FindingStatus.WARNING,
+                        severity=Severity.INFO,
+                        confidence=Confidence.HIGH,
+                        affected_component="/robots.txt",
+                        evidence="Disallowed sensitive-looking entries in public robots.txt: " + ", ".join(sanitize_evidence(s, 60) for s in sensitive_hints[:8]),
+                        expected_behavior="robots.txt should not advertise sensitive admin/backup/internal routes; protect them with authentication instead.",
+                        observed_behavior=f"Found {len(sensitive_hints)} sensitive-looking Disallow path(s) in public robots.txt.",
+                        explanation_id="file_robots_txt",
+                        short_summary="Public robots.txt lists admin/internal/backup paths (informational hint; robots.txt does not block access).",
+                        recommended_remediation="Ensure every sensitive path listed in robots.txt enforces strict authentication/IP controls rather than relying on crawler exclusion.",
+                        verification_instructions=f"Run: curl -s {base_origin}robots.txt",
+                        layer="Data Exposure",
+                        scanner_module=mod,
+                        remediation_priority="Recommended Improvements",
+                    )
+                )
+    except Exception:
+        pass
+
     if context.config.mode == ScanMode.PASSIVE:
         findings.append(
             Finding(

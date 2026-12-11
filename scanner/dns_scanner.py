@@ -362,4 +362,50 @@ def run_dns_scan(context: ScanContext) -> list[Finding]:
             )
         )
 
+    # CAA (Certification Authority Authorization) record check
+    caa_recs = _query_records(resolver, domain, "CAA")
+    if caa_recs:
+        findings.append(
+            Finding(
+                id="dns_caa",
+                name="DNS CAA (Certificate Authority Authorization)",
+                category=Category.DNS,
+                status=FindingStatus.PASS,
+                severity=Severity.INFO,
+                confidence=Confidence.HIGH,
+                affected_component=f"CAA Record ({domain})",
+                evidence=sanitize_evidence(" | ".join(caa_recs)),
+                expected_behavior="CAA DNS records restrict which Certificate Authorities may issue TLS certificates for the domain.",
+                observed_behavior=f"Published {len(caa_recs)} CAA record(s).",
+                explanation_id="dns_caa",
+                short_summary="CAA records are published to restrict unauthorized TLS certificate issuance.",
+                recommended_remediation="Keep CAA records aligned with your active TLS certificate providers.",
+                verification_instructions=f"Run: dig CAA {domain} +short",
+                layer="DNS",
+                scanner_module=mod,
+            )
+        )
+    else:
+        findings.append(
+            Finding(
+                id="dns_caa",
+                name="DNS CAA (Certificate Authority Authorization)",
+                category=Category.DNS,
+                status=FindingStatus.WARNING,
+                severity=Severity.LOW,
+                confidence=Confidence.HIGH,
+                affected_component=f"CAA Record ({domain})",
+                evidence=f"No CAA records found for {domain}.",
+                expected_behavior="CAA DNS record specifying authorized CAs (e.g., letsencrypt.org, digicert.com).",
+                observed_behavior="No CAA record published; any publicly trusted CA can issue certificates upon validation.",
+                explanation_id="dns_caa",
+                short_summary="No DNS CAA record was found, leaving TLS certificate issuance unrestricted across CAs.",
+                recommended_remediation=f'Publish a DNS CAA record for {domain}, e.g.: 0 issue "letsencrypt.org".',
+                verification_instructions=f"Run: dig CAA {domain} +short",
+                layer="DNS",
+                scanner_module=mod,
+                remediation_priority="Recommended Improvements",
+            )
+        )
+
     return findings
